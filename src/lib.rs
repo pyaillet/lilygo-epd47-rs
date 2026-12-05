@@ -61,13 +61,14 @@
 //!         .draw(&mut display)
 //!         .unwrap();
 //!     // Flush the framebuffer to the screen
-//!     display.flush(DrawMode::BlackOnWhite).unwrap();
+//!     display.flush().unwrap();
 //!     // Turn the display of again
 //!     display.power_off();
 //!     // do nothing
 //!     loop {}
 //! }
-#![no_std]
+// #![no_std]
+#![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
@@ -79,6 +80,8 @@ pub mod graphics;
 mod battery;
 mod ed047tc1;
 mod rmt;
+
+mod waveform;
 
 /// Errors
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,11 +103,7 @@ pub enum Error {
 
 type Result<T> = core::result::Result<T, Error>;
 
-pub use crate::{
-    battery::Battery,
-    display::{Display, DrawMode},
-    ed047tc1::PinConfig,
-};
+pub use crate::{battery::Battery, display::Display, ed047tc1::PinConfig};
 
 /// Convenience macro to build the pin config struct.
 #[macro_export]

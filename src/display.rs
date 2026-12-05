@@ -1,15 +1,10 @@
 use alloc::{boxed::Box, vec, vec::Vec};
+use core::iter::zip;
 
 use esp_hal::{delay::Delay, peripherals};
 use log::*;
 
-use crate::{ed047tc1, Error, Result};
-
-const CONTRAST_CYCLES_4BPP: &[u16; 15] = &[
-    30, 30, 20, 20, 30, 30, 30, 40, 40, 50, 50, 50, 100, 200, 300,
-];
-const CONTRAST_CYCLES_4BPP_WHITE: &[u16; 15] =
-    &[10, 10, 8, 8, 8, 8, 8, 10, 10, 15, 15, 20, 20, 100, 300];
+use crate::{ed047tc1, waveform::DrawMode, Error, Result};
 
 /// Display rotation, only 90° increments supported
 #[derive(Clone, Copy, Default)]
@@ -26,13 +21,6 @@ pub enum DisplayRotation {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum DrawMode {
-    BlackOnWhite,
-    WhiteOnWhite,
-    WhiteOnBlack,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub struct Rectangle {
     pub x: u16,
     pub y: u16,
@@ -40,24 +28,9 @@ pub struct Rectangle {
     pub height: u16,
 }
 
-impl DrawMode {
-    fn lut_default(&self) -> u8 {
-        match self {
-            Self::BlackOnWhite => 0x55,
-            Self::WhiteOnBlack | Self::WhiteOnWhite => 0xAA,
-        }
-    }
+const FRAME_SIZE: usize = (Display::WIDTH / 2) as usize * Display::HEIGHT as usize;
 
-    fn contrast_cycles(&self) -> &[u16; 15] {
-        match self {
-            Self::WhiteOnBlack => CONTRAST_CYCLES_4BPP_WHITE,
-            Self::BlackOnWhite | Self::WhiteOnWhite => CONTRAST_CYCLES_4BPP,
-        }
-    }
-}
-
-const TAINTED_ROWS_SIZE: usize = Display::HEIGHT as usize / 8 + 1;
-const FRAMEBUFFER_SIZE: usize = (Display::WIDTH / 2) as usize * Display::HEIGHT as usize;
+const FRAMEBUFFER_SIZE: usize = 2 * FRAME_SIZE;
 const BYTES_PER_LINE: usize = Display::WIDTH as usize / 4;
 const LINE_BYTES_4BPP: usize = Display::WIDTH as usize / 2;
 
@@ -65,8 +38,10 @@ pub struct Display<'a> {
     epd: ed047tc1::ED047TC1<'a>,
     skipping: u16,
     framebuffer: Box<[u8; FRAMEBUFFER_SIZE]>,
-    tainted_rows: [u8; TAINTED_ROWS_SIZE],
     rotation: DisplayRotation,
+    flipped: bool,
+    current_buffer_idx: usize,
+    previous_buffer_idx: usize,
 }
 
 impl<'a> Display<'a> {
@@ -91,8 +66,10 @@ impl<'a> Display<'a> {
             epd: ed047tc1::ED047TC1::new(pins, dma, lcd_cam, rmt)?,
             skipping: 0,
             framebuffer: Box::new([0xFF; FRAMEBUFFER_SIZE]),
-            tainted_rows: [0; TAINTED_ROWS_SIZE],
             rotation: DisplayRotation::default(),
+            flipped: false,
+            current_buffer_idx: 0,
+            previous_buffer_idx: FRAME_SIZE,
         })
     }
 
@@ -131,16 +108,14 @@ impl<'a> Display<'a> {
             return Err(Error::InvalidColor);
         }
         // Calculate the index in the framebuffer.
-        let index: usize = x as usize / 2 + y as usize * (Self::WIDTH as usize / 2);
+        let index: usize =
+            x as usize / 2 + y as usize * (Self::WIDTH as usize / 2) + self.current_buffer_idx;
         let value = self.framebuffer[index];
         if x % 2 == 1 {
             self.framebuffer[index] = (value & 0x0F) | ((color << 4) & 0xF0);
         } else {
             self.framebuffer[index] = (value & 0xF0) | (color & 0x0F);
         }
-        // taint row
-        let tainted_index = y as usize / TAINTED_ROWS_SIZE;
-        self.tainted_rows[tainted_index] |= 1 << ((y - (tainted_index as u16 * 8)) % 8);
         Ok(())
     }
 
@@ -151,18 +126,16 @@ impl<'a> Display<'a> {
             return Err(Error::InvalidColor);
         }
         self.framebuffer.fill(color << 4 | color);
-        self.tainted_rows.fill(0xFF);
         Ok(())
     }
 
     /// Flush updates the display with the contents of the framebuffer. The
     /// method clears the framebuffer. The provided mode should match the
     /// contents of your framebuffer.
-    pub fn flush(&mut self, mode: DrawMode) -> Result<()> {
+    pub fn flush(&mut self) -> Result<()> {
         debug!("display flush");
-        self.draw(mode)?;
-        self.tainted_rows.fill(0);
-        self.framebuffer.fill(0xFF);
+        self.draw()?;
+        self.flip_fb();
         Ok(())
     }
 
@@ -267,45 +240,47 @@ impl<'a> Display<'a> {
         Ok(())
     }
 
-    fn is_tainted(&self, row: u16) -> bool {
-        let index = row as usize / TAINTED_ROWS_SIZE;
-        self.tainted_rows[index] & (1 << ((row - (index as u16 * 8)) % 8)) != 0
+    fn flip_fb(&mut self) {
+        self.flipped = !self.flipped;
+        if self.flipped {
+            self.previous_buffer_idx = FRAME_SIZE;
+            self.current_buffer_idx = 0;
+        } else {
+            self.previous_buffer_idx = 0;
+            self.current_buffer_idx = FRAME_SIZE;
+        }
+        let starti = self.current_buffer_idx;
+        let endi = starti + FRAME_SIZE;
+
+        let fb: &mut [u8] = &mut self.framebuffer[starti..endi];
+        fb.fill(0xFF);
     }
 
-    const DRAW_IMAGE_FRAME_COUNT: usize = 15;
-    fn draw(&mut self, mode: DrawMode) -> Result<()> {
-        // let start = esp_hal::time::current_time();
-
-        // init lut
-        let mut lut = vec![mode.lut_default(); 1 << 16];
-
-        for k in 0..Self::DRAW_IMAGE_FRAME_COUNT {
-            // update lut
-            update_lut(&mut lut, k, mode);
+    fn draw(&mut self) -> Result<()> {
+        let draw_mode: DrawMode<_> = DrawMode::<30>::GL16;
+        for k in 0..draw_mode.times.len() {
             // start draw
             self.epd.frame_start()?;
             // build line
             for y in 0..Self::HEIGHT {
-                if !self.is_tainted(y) {
-                    self.epd.skip()?;
-                    continue;
-                }
-                let start = y as usize * LINE_BYTES_4BPP;
-                let end = start + LINE_BYTES_4BPP;
+                let starti = y as usize * LINE_BYTES_4BPP + self.previous_buffer_idx;
+                let endi = starti + LINE_BYTES_4BPP;
+
+                let starto = y as usize * LINE_BYTES_4BPP + self.current_buffer_idx;
+                let endo = starto + LINE_BYTES_4BPP;
+
+                let inb = &self.framebuffer[starti..endi];
+                let outb = &self.framebuffer[starto..endo];
                 // draw
-                let buf = prepare_dma_buffer(&self.framebuffer[start..end], &lut);
+                let buf = prepare_dma_buffer(inb, outb, &draw_mode.data[k]);
                 self.epd.set_buffer(buf.as_slice())?;
-                self.epd.output_row(mode.contrast_cycles()[k])?;
+                self.epd.output_row(draw_mode.times[k])?;
             }
             if self.skipping == 0 {
-                self.row_write(mode.contrast_cycles()[k])?;
+                self.row_write(draw_mode.times[k])?;
             }
             self.epd.frame_end()?;
         }
-        // println!(
-        //     "draw_fb {}",
-        //     (esp_hal::time::current_time() - start).to_millis()
-        // );
         Ok(())
     }
 }
@@ -313,61 +288,44 @@ impl<'a> Display<'a> {
 fn line_buffer_reorder(data: &mut [u8]) {
     // Iterate over the data in chunks of 4 bytes (size of a u32)
     for chunk in data.chunks_exact_mut(4) {
-        // Convert the 4-byte chunk to a u32, swap the high and low 16 bits, and then
-        // write it back
+        // Convert the 4-byte chunk to a u32, swap the high and low 16 bits, and
+        // then write it back
         let val = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let swapped = (val >> 16) | ((val & 0x0000FFFF) << 16);
         chunk.copy_from_slice(&swapped.to_le_bytes());
     }
 }
 
-fn prepare_dma_buffer(line_data: &[u8], conversion_lut: &[u8]) -> Vec<u8> {
+fn prepare_dma_buffer(inb: &[u8], outb: &[u8], conversion_lut: &[[u8; 4]; 16]) -> Vec<u8> {
     let mut epd_input = vec![0u8; BYTES_PER_LINE];
-    let mut wide_epd_input: Vec<u32> = vec![0u32; Display::WIDTH as usize / 16];
 
-    let line_data_16: Vec<u16> = line_data
-        .chunks(2)
-        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
-        .collect();
+    for (j, (ochunk, ichunk)) in zip(outb.chunks(2), inb.chunks(2)).enumerate() {
+        let ov1 = (ochunk[0] >> 4) & 0x0F;
+        let ov2 = ochunk[0] & 0x0F;
+        let ov3 = (ochunk[1] >> 4) & 0x0F;
+        let ov4 = ochunk[1] & 0x0F;
 
-    for (j, chunk) in line_data_16.chunks(4).enumerate() {
-        if let [v1, v2, v3, v4] = chunk {
-            let pixel: u32 = (conversion_lut[*v1 as usize] as u32)
-                | (conversion_lut[*v2 as usize] as u32) << 8
-                | (conversion_lut[*v3 as usize] as u32) << 16
-                | (conversion_lut[*v4 as usize] as u32) << 24;
-            wide_epd_input[j] = pixel;
-        }
-    }
+        let iv1 = (ichunk[0] >> 4) & 0x0F;
+        let iv2 = ichunk[0] & 0x0F;
+        let iv3 = (ichunk[1] >> 4) & 0x0F;
+        let iv4 = ichunk[1] & 0x0F;
 
-    for (i, &wide_pixel) in wide_epd_input.iter().enumerate() {
-        epd_input[i * 4..(i + 1) * 4].copy_from_slice(&wide_pixel.to_le_bytes());
+        let ivh1 = iv1 / 4;
+        let ivb1 = iv1 % 4;
+        let ivh2 = iv2 / 4;
+        let ivb2 = iv2 % 4;
+        let ivh3 = iv3 / 4;
+        let ivb3 = iv3 % 4;
+        let ivh4 = iv4 / 4;
+        let ivb4 = iv4 % 4;
+
+        let b1 = (conversion_lut[ov1 as usize][ivh1 as usize] >> (2 * ivb1)) & 0x3;
+        let b2 = (conversion_lut[ov2 as usize][ivh2 as usize] >> (2 * ivb2)) & 0x3;
+        let b3 = (conversion_lut[ov3 as usize][ivh3 as usize] >> (2 * ivb3)) & 0x3;
+        let b4 = (conversion_lut[ov4 as usize][ivh4 as usize] >> (2 * ivb4)) & 0x3;
+
+        epd_input[j] = b2 | b1 << 2 | b4 << 4 | b3 << 6;
     }
 
     epd_input
-}
-
-fn update_lut(conversion_lut: &mut [u8], k: usize, mode: DrawMode) {
-    let k = match mode {
-        DrawMode::BlackOnWhite | DrawMode::WhiteOnWhite => Display::DRAW_IMAGE_FRAME_COUNT - k,
-        DrawMode::WhiteOnBlack => k,
-    };
-    // reset the pixels which are not to be lightened / darkened
-    // any longer in the current frame
-    for l in (k..1 << 16).step_by(16) {
-        conversion_lut[l] &= 0xFC;
-    }
-    for l in ((k << 4)..(1 << 16)).step_by(1 << 8) {
-        for p in 0..16 {
-            conversion_lut[l + p] &= 0xF3
-        }
-    }
-    for l in ((k << 8)..(1 << 16)).step_by(1 << 12) {
-        for p in 0..(1 << 8) {
-            conversion_lut[l + p] &= 0xCF
-        }
-    }
-    for l in (k << 12)..((k + 1) << 12) {
-        conversion_lut[l] &= 0x3F;
-    }
 }
