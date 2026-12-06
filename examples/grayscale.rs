@@ -13,7 +13,7 @@ use embedded_graphics_core::{
 #[allow(unused_imports)]
 use esp_backtrace as _;
 use esp_hal::{delay::Delay, main};
-use lilygo_epd47::{pin_config, Display};
+use lilygo_epd47::{pin_config, Display, DrawMode};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -61,7 +61,7 @@ fn main() -> ! {
             .expect("to draw in framebuffer");
         }
 
-        display.flush().expect("to flush to display");
+        display.flush(DrawMode::GL16).expect("to flush to display");
 
         delay.delay_millis(5000);
 
@@ -82,7 +82,7 @@ fn main() -> ! {
             .expect("to draw in framebuffer");
         }
 
-        display.flush().expect("to flush to display");
+        display.flush(DrawMode::GL16).expect("to flush to display");
 
         delay.delay_millis(5000);
 

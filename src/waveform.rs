@@ -1,35 +1,28 @@
 #![allow(unused)]
-pub struct Phases {}
-
-pub struct DrawMode<const N: usize> {
+pub struct Phases<const N: usize> {
     pub times: &'static [u16; N],
     pub data: &'static [[[u8; 4]; 16]; N],
 }
 
-impl<const N: usize> DrawMode<N> {
-    pub const DU: DrawMode<5> = DrawMode {
-        times: ED047TC1_1_0_TIMES,
-        data: ED047TC1_1_0_DATA,
-    };
+pub enum DrawMode {
+    DU,
+    GL16,
+}
 
-    pub const GC16: DrawMode<30> = DrawMode {
-        times: ED047TC1_2_0_TIMES,
-        data: ED047TC1_2_0_DATA,
-    };
+impl DrawMode {
+    pub fn get_times(&self) -> &'static [u16] {
+        match self {
+            Self::DU => ED047TC1_1_0_TIMES,
+            Self::GL16 => ED047TC1_5_0_TIMES,
+        }
+    }
 
-    pub const GL16: DrawMode<30> = DrawMode {
-        times: ED047TC1_5_0_TIMES,
-        data: ED047TC1_5_0_DATA,
-    };
-
-    pub const GL4: DrawMode<15> = DrawMode {
-        times: ED047TC1_16_0_TIMES,
-        data: ED047TC1_16_0_DATA,
-    };
-    pub const GL16_INV: DrawMode<15> = DrawMode {
-        times: ED047TC1_17_0_TIMES,
-        data: ED047TC1_17_0_DATA,
-    };
+    pub fn get_data(&self) -> &'static [[[u8; 4]; 16]] {
+        match self {
+            Self::DU => ED047TC1_1_0_DATA,
+            Self::GL16 => ED047TC1_5_0_DATA,
+        }
+    }
 }
 
 pub const ED047TC1_1_0_TIMES: &[u16; 5] = &[1000, 1000, 1000, 1000, 1000];

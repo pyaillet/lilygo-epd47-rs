@@ -10,7 +10,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics_core::pixelcolor::{Gray4, GrayColor};
 use esp_backtrace as _;
 use esp_hal::{delay::Delay, main};
-use lilygo_epd47::{pin_config, Display};
+use lilygo_epd47::{pin_config, Display, DrawMode};
 use u8g2_fonts::FontRenderer;
 
 static FONT: FontRenderer = FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_spleen32x64_mr>();
@@ -66,7 +66,7 @@ fn main() -> ! {
             )
             .expect("to render font in framebuffer");
 
-        display.flush().expect("to flush to display");
+        display.flush(DrawMode::DU).expect("to flush to display");
         counter += 1;
         delay.delay_millis(1000);
     }

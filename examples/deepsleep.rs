@@ -25,7 +25,7 @@ use esp_hal::{
     system::Cpu,
     time::{Duration, Instant},
 };
-use lilygo_epd47::{pin_config, Display};
+use lilygo_epd47::{pin_config, Display, DrawMode};
 use u8g2_fonts::FontRenderer;
 
 static FONT: FontRenderer = FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_spleen16x32_mr>();
@@ -84,7 +84,7 @@ fn main() -> ! {
         display
             .fill_solid(&last_rect, Gray4::WHITE)
             .expect("to draw rectangle to framebuffer");
-        display.flush().expect("to flush to display");
+        display.flush(DrawMode::DU).expect("to flush to display");
     } else {
         display.clear().unwrap();
     }
@@ -114,7 +114,7 @@ fn main() -> ! {
             &mut display,
         )
         .expect("to render font to framebuffer");
-    display.flush().expect("to flush to display");
+    display.flush(DrawMode::DU).expect("to flush to display");
     // turn screen off
     display.power_off();
     unsafe {

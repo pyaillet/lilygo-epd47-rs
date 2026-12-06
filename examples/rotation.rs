@@ -21,7 +21,7 @@ use embedded_graphics_core::pixelcolor::{Gray4, GrayColor};
 use esp_backtrace as _;
 use esp_hal::{delay::Delay, main};
 use esp_println::println;
-use lilygo_epd47::{display::DisplayRotation, pin_config, Display};
+use lilygo_epd47::{pin_config, Display, DisplayRotation, DrawMode};
 use tinybmp::Bmp;
 use u8g2_fonts::U8g2TextStyle;
 
@@ -136,7 +136,7 @@ fn main() -> ! {
         .draw(&mut display)
         .unwrap();
 
-    display.flush().unwrap();
+    display.flush(DrawMode::DU).unwrap();
     display.power_off();
 
     loop {}

@@ -7,7 +7,7 @@ extern crate lilygo_epd47;
 use embedded_graphics::{image::Image, prelude::*};
 use esp_backtrace as _;
 use esp_hal::{delay::Delay, main};
-use lilygo_epd47::{pin_config, Display};
+use lilygo_epd47::{pin_config, Display, DrawMode};
 use tinybmp::Bmp;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -47,7 +47,7 @@ fn main() -> ! {
         .draw(&mut display)
         .unwrap();
 
-    display.flush().unwrap();
+    display.flush(DrawMode::GL16).unwrap();
     display.power_off();
 
     loop {}

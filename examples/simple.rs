@@ -11,7 +11,7 @@ use embedded_graphics::{
 use embedded_graphics_core::pixelcolor::{Gray4, GrayColor};
 use esp_backtrace as _;
 use esp_hal::{delay::Delay, main};
-use lilygo_epd47::{pin_config, Display};
+use lilygo_epd47::{pin_config, Display, DrawMode};
 use log::*;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -52,7 +52,7 @@ fn main() -> ! {
         .draw(&mut display)
         .expect("to draw in the framebuffer");
     info!("Flush the framebuffer to the screen");
-    display.flush().expect("to flush to display");
+    display.flush(DrawMode::GL16).expect("to flush to display");
 
     info!("Turn the display off again");
     display.power_off();
