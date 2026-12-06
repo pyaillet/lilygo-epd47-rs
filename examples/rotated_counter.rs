@@ -43,7 +43,7 @@ fn main() -> ! {
     delay.delay_millis(10);
     display.clear().expect("to clear screen");
 
-    display.set_rotation(DisplayRotation::Rotate90);
+    display.set_rotation(DisplayRotation::Rotate270);
 
     let mut counter = 0;
     loop {

@@ -1,6 +1,6 @@
 use alloc::{boxed::Box, vec, vec::Vec};
 
-use esp_hal::{delay::Delay, peripherals};
+use esp_hal::peripherals;
 use log::*;
 
 pub use crate::waveform::DrawMode;
@@ -146,89 +146,42 @@ impl<'a> Display<'a> {
 
     /// Performs the screen repair routine as described here
     /// https://github.com/Xinyuan-LilyGO/LilyGo-EPD47/blob/master/examples/screen_repair/screen_repair.ino
-    pub fn repair(&mut self, delay: Delay) -> Result<()> {
+    pub fn repair(&mut self) -> Result<()> {
         debug!("display repair");
         self.clear()?;
-        for _ in 0..20 {
-            self.push_pixels(Self::BOUNDING_BOX, 50, 0)?;
-            delay.delay_millis(500);
+        for _ in 0..4 {
+            self.fill(0x0)?;
+            self.tainted_rows.fill(0xFF);
+            self.flush(DrawMode::DU)?;
         }
         self.clear()?;
-        for _ in 0..40 {
-            self.push_pixels(Self::BOUNDING_BOX, 50, 1)?;
-            delay.delay_millis(500);
+        for _ in 0..8 {
+            self.fill(0xF)?;
+            self.tainted_rows.fill(0xff);
+            self.flush(DrawMode::DU)?;
         }
         self.clear()
     }
 
     pub fn clear_area(&mut self, area: Rectangle) -> Result<()> {
-        self.clear_cycles(area, 4, 50)
+        self.clear_cycles(area, 1)
     }
 
-    fn clear_cycles(&mut self, area: Rectangle, cycles: u16, cycle_time: u16) -> Result<()> {
+    fn clear_cycles(&mut self, area: Rectangle, cycles: u16) -> Result<()> {
         for _ in 0..cycles {
-            for _ in 0..4 {
-                self.push_pixels(area, cycle_time, 0)?;
+            for x in area.x..area.x + area.width {
+                for y in area.y..area.y + area.height {
+                    self.set_pixel(x, y, 0x0)?;
+                }
             }
-            for _ in 0..4 {
-                self.push_pixels(area, cycle_time, 1)?;
+            self.flush(DrawMode::DU)?;
+            for x in area.x..area.x + area.width {
+                for y in area.y..area.y + area.height {
+                    self.set_pixel(x, y, 0xF)?;
+                }
             }
+            self.flush(DrawMode::DU)?;
         }
-        Ok(())
-    }
-
-    fn push_pixels(&mut self, area: Rectangle, time: u16, color: u16) -> Result<()> {
-        let mut row = [0u8; BYTES_PER_LINE];
-
-        for i in 0..area.width {
-            let pos = i + area.x % 4;
-            let mask = match color {
-                1 => 0b10101010,
-                _ => 0b01010101,
-            } & (0b00000011 << (2 * (pos % 4)));
-            row[(area.x / 4 + pos / 4) as usize] |= mask;
-        }
-        line_buffer_reorder(&mut row);
-        self.epd.frame_start()?;
-
-        for i in 0..Self::HEIGHT {
-            // before are of interest: skip
-            if i < area.y {
-                self.row_skip(time)?;
-                continue;
-            }
-            if i == area.y {
-                self.epd.set_buffer(&row)?;
-                self.row_write(time)?;
-                continue;
-            }
-            if i >= area.y + area.height {
-                self.row_skip(time)?;
-                continue;
-            }
-            self.row_write(time)?;
-        }
-        self.row_write(time)?;
-        self.epd.frame_end()?;
-
-        Ok(())
-    }
-
-    fn row_skip(&mut self, output_time: u16) -> Result<()> {
-        match self.skipping {
-            0 => {
-                self.epd.set_buffer(&[0u8; BYTES_PER_LINE])?;
-                self.epd.output_row(output_time)?;
-            }
-            i if i < 2 => {
-                self.epd.output_row(10)?;
-            }
-            _ => {
-                self.epd.skip()?;
-            }
-        }
-        self.skipping += 1;
-
         Ok(())
     }
 
@@ -271,17 +224,6 @@ impl<'a> Display<'a> {
             self.epd.frame_end()?;
         }
         Ok(())
-    }
-}
-
-fn line_buffer_reorder(data: &mut [u8]) {
-    // Iterate over the data in chunks of 4 bytes (size of a u32)
-    for chunk in data.chunks_exact_mut(4) {
-        // Convert the 4-byte chunk to a u32, swap the high and low 16 bits, and
-        // then write it back
-        let val = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        let swapped = (val >> 16) | ((val & 0x0000FFFF) << 16);
-        chunk.copy_from_slice(&swapped.to_le_bytes());
     }
 }
 

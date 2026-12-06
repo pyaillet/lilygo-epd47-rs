@@ -50,7 +50,7 @@ fn main() -> ! {
     )
     .expect("to initialize display");
 
-    display.set_rotation(DisplayRotation::Rotate90);
+    display.set_rotation(DisplayRotation::Rotate270);
 
     let delay = Delay::new();
 

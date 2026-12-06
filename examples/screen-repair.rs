@@ -37,7 +37,7 @@ fn main() -> ! {
     let delay = Delay::new();
     display.power_on();
     delay.delay_millis(10);
-    display.repair(delay).expect("to repair display");
+    display.repair().expect("to repair display");
     display.power_off();
 
     loop {}
